@@ -3,7 +3,7 @@
 Assignment 1 of *Computational Intelligence – Statistical Learning*: SVM classification with linear, polynomial and RBF kernels on two datasets, compared with Nearest Neighbor (1-NN) and Nearest Class Centroid.
 
 - **Group A:** CIFAR-10 (10 classes, 50 000 train / 10 000 test images)
-- **Group B:** DNA splice junctions from LIBSVM (3 imbalanced classes, 180 binary features, 70/30 random split)
+- **Group B:** DNA dataset from LIBSVM (3 imbalanced classes, 180 binary features, 70/30 random split)
 
 ## Method
 
