@@ -1,5 +1,4 @@
 .venv/
-data/
 __pycache__/
 
 # latex files
@@ -8,3 +7,7 @@ __pycache__/
 *.out
 *.fls
 *.fdb_latexmk
+
+# datasets
+/data/cifar-10-batches-py/
+/data/dna.scale
