@@ -42,11 +42,11 @@ python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-Put the data in `data/` (this folder is git-ignored):
+Put the datasets in `data/`:
 
 - **CIFAR-10:** in torchvision format. `load_cifar10` does not download it, so download it once, e.g. `CIFAR10(root="data", download=True)`.
 - **DNA:** the file `dna.scale` from the [LIBSVM multiclass datasets](https://www.csie.ntu.edu.tw/~cjlin/libsvmtools/datasets/multiclass.html#dna).
 
 Then open `project1.ipynb`.
 
-**Note:** the notebook loads the slow tuning/refit results from `data/results/*.joblib`, which are not in the repo. To recompute them, uncomment the `tune_svm(...)` and `evaluate_best_svms(...)` lines (and the `joblib.dump` cell) in each section, and comment out the `joblib.load` lines. On CIFAR-10 each SVM refit on the full train set takes about 4 minutes. DNA runs in seconds.
+**Note:** the notebook loads the slow tuning/refit results from `data/results/*.joblib`. To recompute them, uncomment the `tune_svm(...)` and `evaluate_best_svms(...)` lines (and the `joblib.dump` cell) in each section, and comment out the `joblib.load` lines. On CIFAR-10 each SVM refit on the full train set takes about 4 minutes. DNA runs in seconds.
