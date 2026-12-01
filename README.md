@@ -22,8 +22,6 @@ Assignment 1 of *Computational Intelligence – Statistical Learning*: SVM class
 | Nearest Class Centroid | 0.281 | 0.862 |
 | 1-NN | 0.386 | 0.668 |
 
-On DNA the class weights change the result only marginally (one test sample out of 600 for the RBF SVM).
-
 ## Files
 
 | File | Content |
