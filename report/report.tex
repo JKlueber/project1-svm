@@ -136,7 +136,6 @@ I tune kernel parameters and regularisation constants by cross-validation. Inste
   \item \textbf{Selection:} for every kernel the configuration with the highest mean CV accuracy is chosen and re-trained on the complete training set. The final model is evaluated once on the test set.
 \end{enumerate}
 
-
 \begin{table}[H]
 \centering
 \caption{Coarse search grid. The fine stage then refines $C$ and $\gamma$ around the best point. The last row is used for DNA only.}
@@ -156,6 +155,8 @@ all (DNA only) & class weights & None, balanced \\
 \bottomrule
 \end{tabular}
 \end{table}
+
+In the Appendix~\ref{app:ps} the parameter sensitivity is visualised for both datasets.
 
 %=====================================================================
 \section{Results on CIFAR-10}
@@ -327,6 +328,26 @@ File & Content \\
 %=====================================================================
 \newpage
 \appendix
+
+\section{Parameter Sensitivity}
+\label{app:ps}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=1\linewidth]{cifar_ps.png}
+\caption{CIFAR-10: parameter sensitivity from cross-validation---RBF mean CV accuracy over $C$ and $\gamma$ (left), best mean CV accuracy vs.\ $C$ for linear and polynomial kernels (middle), and polynomial mean CV accuracy vs.\ degree $d$ (right).}
+\label{fig:cifar_ps}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=1\linewidth]{dna_ps.png}
+\caption{DNA: parameter sensitivity from cross-validation---RBF mean CV accuracy over $C$ and $\gamma$ (left), best mean CV accuracy vs.\ $C$ for linear and polynomial kernels (middle), and polynomial mean CV accuracy vs.\ degree $d$ (right).}
+\label{fig:dna_ps}
+\end{figure}
+
+
+
 \section{Confusion Matrix}
 \label{app:cm}
 
