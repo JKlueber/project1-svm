@@ -1,0 +1,351 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx,booktabs,float,caption,subcaption}
+\usepackage[table]{xcolor}
+\usepackage{hyperref}
+\usepackage{listings}
+\lstset{language=Python, basicstyle=\ttfamily\small, frame=single, columns=fullflexible,
+        keepspaces=true, commentstyle=\color{gray}, showstringspaces=false, aboveskip=6pt, belowskip=6pt}
+
+\graphicspath{{figures/}}
+\captionsetup{font=small}
+\emergencystretch=2em  % fewer overfull lines with long \texttt{} names
+% Short helpers
+\newcommand{\x}{\mathbf{x}}
+\newcommand{\w}{\mathbf{w}}
+
+\title{Support Vector Machines on CIFAR-10 and DNA\\[2pt]
+\large Assignment 1 -- Computational Intelligence / Statistical Learning}
+\author{Julian Klüber}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+The goal of this assignment is to implement a Support Vector Machine (SVM) for classification and to evaluate it on two different datasets. For each dataset I report the algorithm, example of correct and wrong classifications, training and test accuracy, training time, and the results for different kernels and different parameter values. The SVM is compared with the Nearest Neighbour and the Nearest Class Centroid classifier.
+
+%=====================================================================
+\section{Datasets and Preprocessing}
+\subsection{Datasets}
+
+\paragraph{CIFAR-10 (Group A)} consists of 60\,000 colour images in 10 classes (airplane, automobile, bird, cat, deer, dog, frog, horse, ship, truck). The official split is used: 50\,000 training and 10\,000 test images.
+
+\paragraph{DNA (Group B)} is a dataset from the LIBSVM collection consisting of 2000 DNA sequence windows that have to be assigned to one of three classes. Every sample has 180 binary features (the sequence encoded by binary indicators). Since officially the data is divided into test, train and validation sets, but for this assignment only training and test sets are needed, I decided to split the whole dataset randomly into 70\% training (1400 samples) and 30\% test (600 samples).
+
+The classes are imbalanced (Figure~\ref{fig:dna_classes}): classes 1 and 2 contain about 23\% of the training samples each, class 3 about 54\%. A classifier that always answers ``class 3'' would therefore already have roughly 50\% accuracy.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.6\linewidth]{dna_classes.png}
+\caption{DNA: number of training samples per class.}
+\label{fig:dna_classes}
+\end{figure}
+
+\subsection{Standardisation and PCA}
+As suggested in the assignment, the dimension is reduced with PCA before classification. The features are first standardised (zero mean, unit variance per feature); scaler and PCA are fitted on the training set only and then applied to the test set. I keep the smallest number of principal components that explains more than 90\% of the variance:
+
+\begin{center}
+\begin{tabular}{lrrr}
+\toprule
+Dataset & Original dim. & PCA components & Explained variance \\
+\midrule
+CIFAR-10  & 3072 & 103 & 90.07\% \\
+DNA       &  180 & 117 & 90.30\% \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Figure~\ref{fig:cifar_pca} shows the cumulative variance for CIFAR-10 and a reconstruction of four images from the 103 components: the reconstructions are blurry, but shape and colour layout are preserved, i.e.\ the information that is useful for a global classifier. The 3072 dimensions are therefore reduced by a factor of about 30.
+
+For DNA (Figure~\ref{fig:dna_pca} in Appendix~\ref{app:pca}) the reduction is much smaller (180 to 117 components): the cumulative variance curve is concave but not steep: 117 of the 180 components are needed for 90\% of the variance, i.e.\ the binary features are only moderately redundant.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{cifar_pca.png}
+\caption{CIFAR-10: cumulative explained variance of PCA (left) and original images vs.\ reconstructions from
+the 103 selected components (right).}
+\label{fig:cifar_pca}
+\end{figure}
+
+%=====================================================================
+\section{Algorithms}
+\subsection{Support Vector Machine and its implementation}
+I use the standard soft-margin SVM, which is computed with \texttt{sklearn.svm.SVC} (a wrapper around LIBSVM). All SVM experiments of this report are based on the following three lines:
+
+\begin{lstlisting}
+from sklearn.svm import SVC
+
+# choose kernel and hyper-parameters
+clf = SVC(kernel="rbf", C=5, gamma=2.15e-4, class_weight=None)   # or "balanced"
+clf.fit(X_train, y_train)      # training: solves the dual problem
+y_pred = clf.predict(X_test)   # sign( sum_i alpha_i y_i K(x, x_i) + b )
+\end{lstlisting}
+
+
+\paragraph{Training problem.} For training data $\{(\x_i,y_i)\}_{i=1}^N$ with $y_i\in\{-1,+1\}$ and a feature map $\varphi$, the soft-margin SVM solves the primal problem
+\begin{equation}
+\min_{\w,b,\xi}\ \tfrac12 \w^\top\w + C\sum_{i=1}^N \xi_i
+\quad\text{s.t.}\quad y_i\big(\w^\top\varphi(\x_i)+b\big)\ge 1-\xi_i,\ \ \xi_i\ge0 .
+\end{equation}
+The first term maximises the margin, and the slack variables $\xi_i$ allow samples to lie inside the margin or on the wrong side. The constant $C$ controls the trade-off:
+small $C$ gives a smoother, more regularised classifier, large $C$ fits the training data more closely. With the kernel $K(\x,\x')=\varphi(\x)^\top\varphi(\x')$ the problem is solved in its dual form, a quadratic program (QP) in the Lagrange multipliers $\alpha_i$:
+\begin{equation}
+\max_{\alpha}\ -\tfrac12\sum_{i,j=1}^N y_i y_j K(\x_i,\x_j) \alpha_i\alpha_j +\sum_{i=1}^N \alpha_i
+\quad\text{s.t.}\quad 0\le\alpha_i\le C,\ \ \sum_{i=1}^N \alpha_i y_i=0 .
+\end{equation}
+In the code, \texttt{clf.fit} solves this QP.
+
+\paragraph{Prediction.} A new sample $\x$ is classified with
+\begin{equation}
+y(\x)=\operatorname{sign}\Big(\sum_i\alpha_i y_i K(\x,\x_i)+b\Big).
+\end{equation}
+Only the support vectors ($\alpha_i>0$) contribute; these are the training samples on or inside the margin or on the wrong side of it. All other training samples have $\alpha_i=0$ and are not needed after the training.
+The prediction is therefore a weighted vote of the support vectors: each one is weighted by $\alpha_i y_i$ and by its kernel similarity $K(\x,\x_i)$ to the new sample, and the sign of the sum decides the class.
+For two classes, \texttt{clf.predict} evaluates the formula above with these values.
+
+\paragraph{Kernels.} I use these three kernels:
+\begin{align*}
+\text{linear:} \quad & K(\x,\x_i) = \x_i^\top\x \\
+\text{polynomial:} \quad & K(\x,\x_i) = (\gamma\,\x_i^\top\x + \tau)^d, && \gamma = \text{scaling factor} \\
+\text{RBF:} \quad & K(\x,\x_i) = \exp\!\big(-\gamma\|\x-\x_i\|_2^2\big), && \gamma = 1/\sigma^2
+\end{align*}
+The factor $\gamma$ in the polynomial kernel is the scaling used by LIBSVM. The standard form without $\gamma$ corresponds to $\gamma=1$.
+
+\paragraph{Class weights (imbalanced data).} With imbalanced classes the sum of training errors is dominated by the large class, and errors on the small classes are cheap. To counter this, the penalty can be made class dependent with $C_i=C\,w_{y_i}$, and in the dual the bound becomes $0\le\alpha_i\le C\,w_{y_i}$. In the code this is the argument \texttt{class\_weight}.
+
+For the DNA dataset, I compare no weights $w_c=1$ with the ``balanced'' weights $w_c=N/(K\,N_c)$ ($K$ = number of classes, $N_c$ = samples of class $c$), which are inversely proportional to the class frequency.
+For CIFAR-10 no weights are used, because the classes are balanced.
+
+\paragraph{Multi-class classification.} The formulas above separate two classes. For $K$ classes LIBSVM uses the one-vs-one scheme inside the single \texttt{SVC} object: one binary SVM is trained for every pair of classes, i.e.\ $K(K-1)/2$ SVMs (45 for the 10 CIFAR-10 classes, 3 for the 3 DNA classes). Each of them is trained only on the samples of its two classes and uses the same $C$ and the same kernel parameters. To classify a sample, every binary SVM votes for one of its two classes and the class with the most votes is the prediction. The class weights act in every pair: the samples of class $c$ get the penalty $C\,w_c$ in all binary problems in which this class takes part.
+
+\subsection{Baselines}
+\paragraph{Nearest Neighbour (1-NN)} assigns a test sample the label of the closest training sample (Euclidean distance in the PCA space). It has no real training phase, and it always has $100\%$ training accuracy (each training point is its own neighbour).
+\paragraph{Nearest Class Centroid (NCC)} computes the mean of each class and assigns a sample to the class with the closest mean. It is a very simple linear classifier.
+
+\subsection{Choice of the parameters by cross-validation}
+I tune kernel parameters and regularisation constants by cross-validation. Instead of trying hand-picked values, I use a systematic coarse-to-fine grid search (function \texttt{tune\_svm}):
+
+\begin{enumerate}
+  \item \textbf{Subsample:} a stratified random subset of 5000 training samples is used for tuning (CIFAR-10 has 50\,000 samples and an SVM fit is expensive). The DNA training set has only 1400 samples, so all of them are used.
+  \item \textbf{Coarse stage:} stratified 3-fold cross-validation over the grid of Table~\ref{tab:grid}. The $\gamma$ values are centred on a data-dependent value $\gamma_0=1/(d\cdot\mathrm{Var}(X))$ ($d$ = number of PCA features), and span two orders of magnitude on a logarithmic scale.
+  \item \textbf{Fine stage:} around the best coarse setting, $C$ and $\gamma$ are multiplied by $\{0.5,1,2\}$ (the other parameters, including the class weights, are kept).
+  \item \textbf{Selection:} for every kernel the configuration with the highest mean CV accuracy is chosen and re-trained on the complete training set. The final model is evaluated once on the test set.
+\end{enumerate}
+
+
+\begin{table}[H]
+\centering
+\caption{Coarse search grid. The fine stage then refines $C$ and $\gamma$ around the best point. The last row is used for DNA only.}
+\label{tab:grid}
+\begin{tabular}{lll}
+\toprule
+Kernel & Parameter & Values \\
+\midrule
+linear & $C$ & $10^{-3},10^{-2},10^{-1},1,10$ \\
+RBF    & $C$ & $0.1,1,10,100$ \\
+       & $\gamma$ & $\gamma_0\cdot\{0.1,0.3,1,3,10\}$ \\
+poly   & $C$ & $0.1,1,10$ \\
+       & degree $d$ & $2,3,4$ \\
+       & offset $\tau$ (\texttt{coef0}) & $0,1$ \\
+       & $\gamma$ & $\gamma_0$ \\
+all (DNA only) & class weights & None, balanced \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+%=====================================================================
+\section{Results on CIFAR-10}
+\subsection{Parameter search}
+Table~\ref{tab:cifar_cv} lists the best configuration of each kernel found by the cross-validation. For the RBF kernel the best CV accuracy was reached at moderate $C=5$ and $\gamma\approx2.1\cdot10^{-4}$; the polynomial kernel with degree~3 and $\tau=1$ is close, while the linear kernel is clearly worse ($36.7\%$). The standard deviation of the accuracy over the folds is about $1\%$, so RBF ($43.2\%$) and polynomial kernel ($42.1\%$) cannot be distinguished by the cross-validation. Notice that the CV accuracies are lower than the final test accuracies. This is expected, because during the search each model only sees $2/3$ of 5000 samples, whereas the final models are trained on all 50\,000 images.
+
+\begin{table}[H]
+\centering
+\caption{CIFAR-10: best parameters per kernel from 3-fold CV on 5000 training samples.}
+\label{tab:cifar_cv}
+\begin{tabular}{llrr}
+\toprule
+Kernel & Parameters & Mean CV acc. & Std \\
+\midrule
+RBF    & $C=5,\ \gamma=2.15\cdot10^{-4}$ & 0.4318 & 0.0102 \\
+poly   & $C=1,\ d=3,\ \tau=1,\ \gamma=3.58\cdot10^{-4}$ & 0.4208 & 0.0129 \\
+linear & $C=5\cdot10^{-4}$ & 0.3670 & 0.0136 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Training/test accuracy and training time}
+Table~\ref{tab:cifar_res} shows the final results with the models trained on the complete training set.
+
+The two non-linear SVMs are clearly the best classifiers: with $55.8\%$ (RBF) and $55.2\%$ (polynomial) test accuracy they are far better than 1-NN ($38.6\%$) and NCC ($28.1\%$). The two kernels themselves cannot be separated: their test accuracies differ by 52 of the 10\,000 test samples, and the standard error of an accuracy of about $55\%$ on 10\,000 samples is about $0.5\%$, i.e.\ about 50 samples, so the difference is roughly one standard error. The linear SVM reaches only $41.1\%$ on the test set and $41.8\%$ on the training set. Since both values are almost equal, the model under-fits: the classes are not linearly separable in the PCA space. Its best $C$ lies at the lower edge of the searched range, so even smaller values could be tried. The non-linear SVMs behave differently: they reach $74$--$78\%$ training accuracy but only $55\%$ test accuracy, i.e.\ they overfit, but they still generalise much better than the baselines. 1-NN has perfect training accuracy as expected but only $38.6\%$ test accuracy (the largest train--test gap in Table~\ref{tab:cifar_res}), and NCC under-fits with $28\%$.
+
+\begin{table}[H]
+\centering
+\caption{CIFAR-10: final results (PCA features, 103 components). The training time is the time of \texttt{fit} only.}
+\label{tab:cifar_res}
+\begin{tabular}{lrrrr}
+\toprule
+Model & Train acc. & Test acc. & Train--test gap & Train time [s] \\
+\midrule
+SVM RBF ($C=5$, $\gamma=2.15\cdot10^{-4}$)   & 0.7407 & \textbf{0.5576} & 0.1831 & 246.3 \\
+SVM poly ($C=1$, $d=3$, $\tau=1$)            & 0.7839 & 0.5524 & 0.2315 & 237.9 \\
+SVM linear ($C=5\cdot10^{-4}$)               & 0.4184 & 0.4111 & 0.0073 & 259.8 \\
+Nearest Neighbour (1-NN)                     & 1.0000 & 0.3861 & 0.6139 & 0.008 \\
+Nearest Class Centroid                       & 0.2712 & 0.2807 & $-0.0095$ & 0.061 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+
+Regarding the training time, the SVMs need about $4$ minutes for the 50\,000 samples, compared to a fraction of a second for the baselines. For 1-NN the cost is only moved to the prediction phase, which is not included in the table. Interestingly, the linear SVM is the slowest ($259.8$\,s) although its kernel is the simplest. A possible reason is that with its very small $C$ nearly all training points become support vectors.
+
+\subsection{Examples of correct and wrong classification}
+According to the confusion matrix of the best SVM, shown in Figure~\ref{fig:cifar_cm} in Appendix~\ref{app:cm}, the best recognised classes are ship (692 of 1000 correct), automobile (674), airplane (647) and frog (640). The most frequent confusions are between visually similar classes: cat$\leftrightarrow$dog, automobile$\leftrightarrow$truck, bird$\leftrightarrow$deer and airplane$\to$ship. The cat class is the hardest with just 379 out of 1000 correct classifications.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{cifar_ex.png}
+\caption{CIFAR-10: correctly classified (top, green) and misclassified (bottom, red; T = true class, P = predicted class) test images.}
+\label{fig:cifar_ex}
+\end{figure}
+
+The wrong examples in Figure~\ref{fig:cifar_ex} are consistent with these confusions: a truck is predicted as automobile, and an airplane in front of a blue background as a ship. They are only five examples, chosen by their index, and therefore illustrate the errors but do not prove a cause. A possible explanation is that the classifier works on global pixel information and not on object parts, so that it may be misled by backgrounds (e.g.\ blue $\to$ ship/airplane, green $\to$ frog/deer).
+
+%=====================================================================
+\section{Results on DNA dataset}
+\subsection{Parameter search and class weights}
+Table~\ref{tab:dna_cv} shows the best configuration of each kernel from the 3-fold cross-validation. The RBF kernel with balanced class weights is the best configuration (CV accuracy $95.07\%$), followed closely by the polynomial kernel (degree 4, $94.86\%$, with and without weights) and the linear kernel (93.71\%). The standard deviations over the folds of the RBF and polynomial kernels (about $0.6$--$0.8\%$) are larger than the difference between these two kernels, so they cannot be distinguished by the cross-validation.
+
+\begin{table}[H]
+\centering
+\caption{DNA: best parameters per kernel from 3-fold CV on the training set (including the choice of class weights).}
+\label{tab:dna_cv}
+\begin{tabular}{llrr}
+\toprule
+Kernel & Parameters & Mean CV acc. & Std \\
+\midrule
+RBF    & $C=1,\ \gamma=6.15\cdot10^{-3}$, balanced & 0.9507 & 0.0063 \\
+poly   & $C=1,\ d=4,\ \tau=1,\ \gamma=6.15\cdot10^{-3}$, none & 0.9486 & 0.0080 \\
+linear & $C=2\cdot10^{-3}$, none & 0.9371 & 0.0149 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Do the class weights help?} Figure~\ref{fig:dna_weights} compares the two options. Left: the best CV accuracy of each kernel without and with balanced weights. For the RBF kernel the weights give a small gain
+($94.7\%\to95.1\%$), which is smaller than the standard deviation over the folds ($0.6$--$0.8\%$) and therefore within the noise. For the polynomial kernel the two options are equal ($94.9\%$ both), and for the linear kernel the weights are clearly worse
+($93.7\%\to91.6\%$). Right: per-class F1 score of the RBF SVM on the test set. Both models use the identical $C=1$ and $\gamma=6.15\cdot10^{-3}$ of the best configuration found by the cross-validation and differ only in the class weights, so this comparison
+isolates the effect of the weights. The balanced weights were selected by the cross-validation, and this choice is not changed after looking at the test set. Surprisingly, although the cross-validation preferred the balanced weights, the unweighted model is slightly better on the test set:
+its test accuracy is $93.5\%$ compared to $92.8\%$ with weights (a difference of about 4 of the 600 test samples), and its F1 score is higher for class 2 ($0.923$ vs.\ $0.911$) and class 3 ($0.957$ vs.\ $0.949$) and about equal for class 1 ($0.906$ vs.\ $0.908$).
+Since the standard error of the accuracy on 600 samples is about $1\%$, this difference is not significant. In total, there is no evidence in these experiments that the class weights help for this moderate imbalance of about $1:1:2.4$.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{dna_weights.png}
+\caption{DNA: effect of the class weights. Left: best CV accuracy per kernel without (None) and with balanced weights. Right: per-class test F1 score of the RBF SVM with and without balanced weights, both with the identical $C$ and $\gamma$ of the CV winner.}
+\label{fig:dna_weights}
+\end{figure}
+
+\subsection{Training/test accuracy and training time}
+
+All three SVMs reach $91.5$--$92.8\%$ test accuracy and are clearly better than the baselines.
+The 1-NN classifier reaches only $66.8\%$ on the test set, which is far worse than the much simpler NCC with $86.2\%$. Possible explanations are that many of the 117 dimensions carry little information about the class, and that the standardisation inflates rare binary indicators, so that they can dominate the Euclidean distance and make the nearest training sample a poor predictor.
+
+\begin{table}[H]
+\centering
+\caption{DNA: final results (PCA features, 117 components), models trained on the complete training set (1400 samples). The training time is the time of \texttt{fit} only.}
+\label{tab:dna_res}
+\small
+\begin{tabular}{lrrrrr}
+\toprule
+Model & CV acc. & Train acc. & Test acc. & Gap & Time [s] \\
+\midrule
+SVM RBF ($C=1$, $\gamma=6.15\!\cdot\!10^{-3}$, bal.) & 0.9507 & 0.9957 & \textbf{0.9283} & 0.0674 & 0.063 \\
+SVM poly ($C=1$, $d=4$, $\tau=1$)                    & 0.9486 & 1.0000 & 0.9250 & 0.0750 & 0.060 \\
+SVM linear ($C=2\cdot10^{-3}$)                       & 0.9371 & 0.9657 & 0.9150 & 0.0507 & 0.039 \\
+Nearest Class Centroid                               & --     & 0.9114 & 0.8617 & 0.0498 & 0.002 \\
+Nearest Neighbour (1-NN)                             & --     & 1.0000 & 0.6683 & 0.3317 & 0.002 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+NCC already works well ($86.2\%$), and the linear SVM reaches $91.5\%$. The non-linear kernels ($92.5\%$ and $92.8\%$) are only slightly better, which indicates that the classes are already largely linearly separable.
+
+As the dataset is small, all SVMs train in less than $0.1$\,s.
+
+\subsection{Examples of correct and wrong classification}
+DNA samples are no images, therefore the confusion matrix of the best SVM (selected by CV: RBF with balanced weights) in Figure~\ref{fig:dna_cm} is used to show the types of errors.
+The SVM classifies $557$ of the $600$ test samples correctly and misclassifies $43$. The recall per class is $134/147=91.2\%$ for class 1, $154/164=93.9\%$ for class 2 and $269/289=93.1\%$ for class 3. The most frequent confusion is class 3 predicted as class 2 (12 samples), followed by class 1 predicted as class 2 and class 3 predicted as class 1 (8 samples each). Errors are therefore spread over all class pairs, and no class is ignored.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.4\linewidth]{dna_cm.png}
+\caption{DNA: confusion matrix of the best SVM on the test set (rows: true class).}
+\label{fig:dna_cm}
+\end{figure}
+
+%=====================================================================
+\section{Discussion}
+\paragraph{Kernel choice.}
+On CIFAR-10 the non-linear kernels are much better than the linear one ($55$--$56\%$ vs.\ $41\%$), which indicates that the classes are not linearly separable in the pixel/PCA space. On DNA the non-linear kernels reach $92.5\%$ (polynomial) and $92.8\%$ (RBF) compared to $91.5\%$ for the linear SVM. With 600 test samples the standard error of the accuracy is about $1\%$, so this difference is not significant, i.e.\ the problem is close to linearly separable.
+
+\paragraph{Class weights.}
+On the imbalanced DNA data, balanced weights gave a gain in CV for the RBF kernel ($95.1\%$ vs.\ $94.7\%$) that is within the noise, no gain for the polynomial kernel and a loss for the linear kernel. The test comparison for the RBF kernel uses the identical $C$ and $\gamma$ for both models, so it isolates the effect of the weights.
+Although the cross-validation preferred the balanced weights, the unweighted model was slightly better on the test set ($93.5\%$ vs.\ $92.8\%$, about 4 of 600 samples, not significant).
+For the moderate imbalance of $1:1:2.4$ the weights are therefore not helpful in these experiments; they might matter more for a stronger imbalance or if the minority classes were more important than the overall accuracy.
+
+\paragraph{SVM vs.\ baselines.}
+On both datasets the tuned SVM is the best classifier. The advantage over 1-NN is very large (test accuracy on CIFAR-10: $55.8\%$ vs.\ $38.6\%$, on DNA: $92.8\%$ vs.\ $66.8\%$), and 1-NN over-fits strongly (perfect training accuracy, much lower test accuracy), possibly because of the high dimension of the feature spaces. NCC is very poor on CIFAR-10 ($28\%$) but acceptable on DNA ($86\%$).
+
+\paragraph{Training time.}
+The cost of the SVM grows quickly with the number of samples: it takes about $4$ minutes for 50\,000 CIFAR-10 images, but less than $0.1$\,s for the 1400 DNA samples.
+
+\paragraph{Limitations.}
+The CIFAR-10 parameters were tuned on a 5000-sample subset, and the best parameters for the full 50\,000 samples might differ.
+Furthermore, for the linear kernel the coarse search selected the smallest grid value ($C=10^{-3}$) on both datasets. For DNA the fine stage then moved to $2\cdot10^{-3}$, which is enclosed by tested values, but for CIFAR-10 it went down to $5\cdot10^{-4}$, the smallest value tested, so even smaller $C$ should be tried there.
+
+%=====================================================================
+\section{Code}
+The code is split into shared Python modules (used for both datasets) and the notebook (dataset-specific parts and plots). All files are commented: the modules explain the individual steps of the shared functions, and the notebook contains short comments for every dataset-specific step and plot. A more detailed description of the code, including the requirements, the location of the data and how to run the notebook, can be found in the \texttt{README.md} of the repository.
+\begin{center}
+\begin{tabular}{lp{10cm}}
+\toprule
+File & Content \\
+\midrule
+\texttt{loader.py}     & loading of CIFAR-10 and DNA (70/30 split) \\
+\texttt{metadata.py}   & dataset summary table and plot \\
+\texttt{preprocess.py} & \texttt{standardize\_pca}: standardisation + PCA ($>90\%$ variance), fitted on the training set only \\
+\texttt{models.py}     & \texttt{evaluate\_baselines} (1-NN, NCC), \texttt{tune\_svm} (coarse-to-fine CV grid search, optionally with class weights as an additional parameter), \texttt{evaluate\_best\_svms} (refit, accuracy, time) \\
+\texttt{project1.ipynb} & experiments, tables and the figures of this report \\
+\bottomrule
+\end{tabular}
+\end{center}
+\url{https://github.com/JKlueber/project1-svm}
+
+%=====================================================================
+\newpage
+\appendix
+\section{Confusion Matrix}
+\label{app:cm}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.7\linewidth]{cifar_cm.png}
+\caption{CIFAR-10: confusion matrix of the RBF SVM on the test set (rows: true class).}
+\label{fig:cifar_cm}
+\end{figure}
+
+\section{PCA Explained Variance}
+\label{app:pca}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.55\linewidth]{dna_pca.png}
+\caption{DNA: cumulative explained variance of PCA; 117 components are needed for more than 90\%.}
+\label{fig:dna_pca}
+\end{figure}
+
+
+\end{document}

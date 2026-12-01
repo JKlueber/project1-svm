@@ -1,4 +1,10 @@
-report/
 .venv/
 data/
 __pycache__/
+
+# latex files
+*.aux
+*.log
+*.out
+*.fls
+*.fdb_latexmk
